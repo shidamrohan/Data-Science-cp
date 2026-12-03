@@ -86,6 +86,27 @@ def build_input_row(category, region, month, quarter, year, discount, prev_sales
     return df_row[feat_cols]
 
 
+def compute_pair_history(df: pd.DataFrame, cat: str, reg: str) -> dict:
+    """Extract latest lag and rolling revenue features for one (Category, Region) pair."""
+    hist = df[(df["Category"] == cat) & (df["Region"] == reg)]
+    monthly = hist.groupby("YearMonthStr")["Sales"].sum().sort_index()
+    last_vals = monthly.values[-6:] if len(monthly) >= 6 else monthly.values
+    prev_sales = float(last_vals[-1]) if len(last_vals) > 0 else 100000.0
+    roll3 = float(np.mean(last_vals[-3:])) if len(last_vals) >= 3 else prev_sales
+    roll6 = float(np.mean(last_vals[-6:])) if len(last_vals) >= 6 else prev_sales
+    lag2 = float(last_vals[-2]) if len(last_vals) >= 2 else prev_sales
+    lag3 = float(last_vals[-3]) if len(last_vals) >= 3 else prev_sales
+    return {"prev_sales": prev_sales, "roll3": roll3, "roll6": roll6, "lag2": lag2, "lag3": lag3}
+
+
+def predict_single(model, scaler, model_name: str, X_input: pd.DataFrame) -> float:
+    if "Linear Regression" in model_name and scaler:
+        val = float(model.predict(scaler.transform(X_input))[0])
+    else:
+        val = float(model.predict(X_input)[0])
+    return max(0.0, val)
+
+
 def main():
     st.markdown("## 📈 Revenue Predictive Modeling")
     st.caption("Forecast future monthly sales based on historical seasonality, category dynamics, and promotional pricing.")
@@ -105,43 +126,41 @@ def main():
         st.markdown("<p style='font-weight:700; font-size:0.85rem; color:#0f172a; margin-bottom:4px;'>SCENARIO BUILDER</p>", unsafe_allow_html=True)
         st.info(f"Active Model: **{model_name}**")
 
-        categories = sorted(df["Category"].unique())
-        regions    = sorted(df["Region"].unique())
+        all_categories = sorted(df["Category"].unique())
+        all_regions    = sorted(df["Region"].unique())
 
-        sel_cat    = st.selectbox("📦 Target Category", categories)
-        sel_region = st.selectbox("🗺️ Target Region", regions)
+        sel_cat    = st.selectbox("📦 Target Category", ["All Categories"] + all_categories)
+        sel_region = st.selectbox("🗺️ Target Region", ["All Regions"] + all_regions)
         sel_month  = st.slider("📅 Forecast Month (1=Jan … 12=Dec)", 1, 12, value=int(df["Month"].max() % 12) + 1)
         sel_year   = st.selectbox("📅 Forecast Year", [2017, 2018, 2019])
         sel_disc   = st.slider("🏷️ Planned Promotional Discount (%)", 0, 40, value=10)
 
-        # Baseline context
-        hist = df[(df["Category"] == sel_cat) & (df["Region"] == sel_region)]
-        monthly_hist = hist.groupby("YearMonthStr")["Sales"].sum().sort_index()
-        last_vals = monthly_hist.values[-6:] if len(monthly_hist) >= 6 else monthly_hist.values
+        target_cats = all_categories if sel_cat == "All Categories" else [sel_cat]
+        target_regs = all_regions if sel_region == "All Regions" else [sel_region]
 
-        prev_sales = float(last_vals[-1]) if len(last_vals) > 0 else 100000.0
-        roll3 = float(np.mean(last_vals[-3:])) if len(last_vals) >= 3 else prev_sales
-        roll6 = float(np.mean(last_vals[-6:])) if len(last_vals) >= 6 else prev_sales
-        lag2  = float(last_vals[-2]) if len(last_vals) >= 2 else prev_sales
-        lag3  = float(last_vals[-3]) if len(last_vals) >= 3 else prev_sales
+        # Baseline context (per pair so aggregated forecasts stay model-accurate)
+        hist = df[df["Category"].isin(target_cats) & df["Region"].isin(target_regs)]
+        monthly_hist = hist.groupby("YearMonthStr")["Sales"].sum().sort_index()
+        pair_histories = {(c, r): compute_pair_history(df, c, r) for c in target_cats for r in target_regs}
+        default_prev_sales = sum(h["prev_sales"] for h in pair_histories.values())
 
         prev_sales_input = st.number_input(
             "💰 Prior Month Actual Sales (₹)", min_value=0.0,
-            value=round(prev_sales, 2), step=5000.0
+            value=round(default_prev_sales, 2), step=5000.0,
+            key=f"sf_prev_{sel_cat}_{sel_region}",
         )
 
     # ── Inference Execution ───────────────────────────────────────
     try:
         quarter = (sel_month - 1) // 3 + 1
-        X_input = build_input_row(
-            sel_cat, sel_region, sel_month, quarter, sel_year,
-            sel_disc, prev_sales_input, roll3, roll6, lag2, lag3, feat_cols
-        )
-        if "Linear Regression" in model_name and scaler:
-            prediction = float(model.predict(scaler.transform(X_input))[0])
-        else:
-            prediction = float(model.predict(X_input)[0])
-        prediction = max(0.0, prediction)
+        scale = (prev_sales_input / default_prev_sales) if default_prev_sales > 0 else 1.0
+        prediction = 0.0
+        for (c, r), h in pair_histories.items():
+            X_input = build_input_row(
+                c, r, sel_month, quarter, sel_year,
+                sel_disc, h["prev_sales"] * scale, h["roll3"], h["roll6"], h["lag2"], h["lag3"], feat_cols
+            )
+            prediction += predict_single(model, scaler, model_name, X_input)
     except Exception as e:
         st.error(f"Prediction inference error: {e}")
         return
@@ -149,7 +168,7 @@ def main():
     growth = ((prediction - prev_sales_input) / prev_sales_input * 100) if prev_sales_input else 0
 
     # ── KPI Cards ─────────────────────────────────────────────────
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4 = st.columns([1.45, 0.85, 1, 1])
     c1.metric("📦 Category & Region", f"{sel_cat} · {sel_region}")
     c2.metric("🏷️ Planned Discount", f"{sel_disc}%")
     c3.metric("💰 Baseline Month Sales", inr(prev_sales_input))
@@ -205,31 +224,43 @@ def main():
         st.caption("Autoregressive simulation projecting dynamic monthly revenue for the next half-year.")
     
     projections = []
-    curr = prev_sales_input
+    pair_state = {
+        k: {
+            "curr": h["prev_sales"] * scale,
+            "roll3": h["roll3"],
+            "roll6": h["roll6"],
+            "lag2": h["lag2"],
+            "lag3": h["lag3"],
+        }
+        for k, h in pair_histories.items()
+    }
     base_month = sel_month
     base_year  = sel_year
     for i in range(6):
         m = ((base_month + i - 1) % 12) + 1
         y = base_year + (base_month + i - 1) // 12
         q = (m - 1) // 3 + 1
-        X_p = build_input_row(sel_cat, sel_region, m, q, y, sel_disc,
-                              curr, roll3, roll6, lag2, lag3, feat_cols)
-        if "Linear Regression" in model_name and scaler:
-            p = max(0.0, float(model.predict(scaler.transform(X_p))[0]))
-        else:
-            p = max(0.0, float(model.predict(X_p)[0]))
+        month_total = 0.0
+        for (c, r), st_vals in pair_state.items():
+            X_p = build_input_row(c, r, m, q, y, sel_disc,
+                                  st_vals["curr"], st_vals["roll3"], st_vals["roll6"],
+                                  st_vals["lag2"], st_vals["lag3"], feat_cols)
+            p = predict_single(model, scaler, model_name, X_p)
+            month_total += p
+            st_vals["lag3"], st_vals["lag2"], st_vals["curr"] = st_vals["lag2"], st_vals["curr"], p
+            st_vals["roll3"] = float(np.mean([st_vals["roll3"], st_vals["curr"], p]))
         projections.append({
             "Period": f"{y}-{m:02d}",
-            "Projected Sales (₹)": inr(p),
-            "Estimated Value (Float)": round(p, 2),
+            "Projected Sales (₹)": inr(month_total),
+            "Estimated Value (Float)": round(month_total, 2),
         })
-        lag3, lag2, curr = lag2, curr, p
-        roll3 = np.mean([roll3, curr, p])
 
     proj_df = pd.DataFrame(projections)
     
     with c_p_exp:
-        render_export_buttons(proj_df, filename_prefix=f"forecast_6months_{sel_cat}_{sel_region}")
+        safe_cat = sel_cat.lower().replace(" ", "_")
+        safe_reg = sel_region.lower().replace(" ", "_")
+        render_export_buttons(proj_df, filename_prefix=f"forecast_6months_{safe_cat}_{safe_reg}")
 
     col_sim_chart, col_sim_tbl = st.columns([2, 1.2])
 

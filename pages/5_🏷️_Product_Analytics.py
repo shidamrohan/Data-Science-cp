@@ -22,7 +22,10 @@ import plotly.graph_objects as go
 
 from preprocessing import load_clean
 from formatters import inr, inr_full, inr_compact
-from ui_theme import apply_fintech_theme, update_plotly_theme, render_export_buttons, FINTECH_PALETTE
+from ui_theme import (
+    apply_fintech_theme, update_plotly_theme, render_export_buttons,
+    multiselect_with_all, FINTECH_PALETTE,
+)
 
 st.set_page_config(page_title="Product Analytics", page_icon="🏷️", layout="wide")
 apply_fintech_theme()
@@ -83,11 +86,23 @@ def main():
     # ── Sidebar Filters ───────────────────────────────────────────
     with st.sidebar:
         st.markdown("<p style='font-weight:700; font-size:0.85rem; color:#0f172a; margin-bottom:4px;'>CATALOG FILTERS</p>", unsafe_allow_html=True)
-        cats = st.multiselect("📦 Category", sorted(df["Category"].unique()), default=sorted(df["Category"].unique()))
-        regions = st.multiselect("🗺️ Region", sorted(df["Region"].unique()), default=sorted(df["Region"].unique()))
+        cats = multiselect_with_all("📦 Category", sorted(df["Category"].unique()), key="pa_cats", all_label="All Categories")
+        avail_subcats = sorted(
+            (df[df["Category"].isin(cats)] if cats else df)["Sub-Category"].dropna().unique()
+        )
+        sub_cats = multiselect_with_all("🏷️ Sub-Category", avail_subcats, key="pa_subcats", all_label="All Sub-Categories")
+        regions = multiselect_with_all("🗺️ Region", sorted(df["Region"].unique()), key="pa_regions", all_label="All Regions")
         top_n = st.slider("Top N Display Limit", 5, 20, value=10)
 
-    fdf = df[df["Category"].isin(cats) & df["Region"].isin(regions)].copy()
+    fdf = df[
+        df["Category"].isin(cats) &
+        df["Sub-Category"].isin(sub_cats) &
+        df["Region"].isin(regions)
+    ].copy()
+
+    if fdf.empty:
+        st.warning("⚠️ No records match the active filter criteria. Please broaden your selection in the sidebar.")
+        return
 
     # ── Product Aggregations ──────────────────────────────────────
     prod = (

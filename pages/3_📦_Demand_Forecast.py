@@ -134,9 +134,10 @@ def main():
         lookup_mode = st.radio("Search Catalog By", ["Sub-Category", "Product Name"], horizontal=True)
 
         if lookup_mode == "Sub-Category":
-            sub_cats = sorted(df["Sub-Category"].unique())
-            sel_sub = st.selectbox("📦 Target Sub-Category", sub_cats)
-            products_in_sub = sorted(df[df["Sub-Category"] == sel_sub]["Product Name"].unique())
+            all_sub_cats = sorted(df["Sub-Category"].unique())
+            sel_sub = st.selectbox("📦 Target Sub-Category", ["All Sub-Categories"] + all_sub_cats)
+            sub_scope_df = df if sel_sub == "All Sub-Categories" else df[df["Sub-Category"] == sel_sub]
+            products_in_sub = sorted(sub_scope_df["Product Name"].unique())
             sel_product = st.selectbox("🏷️ Filter Product (Optional)", ["All Items"] + products_in_sub)
         else:
             all_products = sorted(df["Product Name"].unique())
@@ -149,8 +150,9 @@ def main():
         current_stock   = st.number_input("🏭 Current Warehouse On-Hand Stock (Units)", min_value=0, value=150, step=10)
 
     # ── Historical Data Slicing ───────────────────────────────────
+    scope_df = df if sel_sub == "All Sub-Categories" else df[df["Sub-Category"] == sel_sub]
     sub_hist = (
-        df[df["Sub-Category"] == sel_sub]
+        scope_df
         .groupby("YearMonthStr")["Quantity"]
         .sum()
         .reset_index()
@@ -190,8 +192,27 @@ def main():
         feat_cols = joblib.load(feat_path)
 
     if model is not None and feat_cols is not None:
-        projections = project_demand(model, feat_cols, sel_sub, df,
-                                     prev_qty, roll3, lag2, lag3, forecast_months)
+        if sel_sub == "All Sub-Categories":
+            projections = [0] * forecast_months
+            for sub_name in sorted(df["Sub-Category"].unique()):
+                s_vals = (
+                    df[df["Sub-Category"] == sub_name]
+                    .groupby("YearMonthStr")["Quantity"].sum()
+                    .sort_index().values
+                )
+                if len(s_vals) == 0:
+                    continue
+                s_avg = float(np.mean(s_vals))
+                s_prev = float(s_vals[-1])
+                s_roll3 = float(np.mean(s_vals[-3:])) if len(s_vals) >= 3 else s_avg
+                s_lag2 = float(s_vals[-2]) if len(s_vals) >= 2 else s_prev
+                s_lag3 = float(s_vals[-3]) if len(s_vals) >= 3 else s_prev
+                sub_proj = project_demand(model, feat_cols, sub_name, df,
+                                          s_prev, s_roll3, s_lag2, s_lag3, forecast_months)
+                projections = [a + b for a, b in zip(projections, sub_proj)]
+        else:
+            projections = project_demand(model, feat_cols, sel_sub, df,
+                                         prev_qty, roll3, lag2, lag3, forecast_months)
     else:
         weights = np.arange(1, len(last_vals) + 1, dtype=float)
         base = float(np.average(last_vals, weights=weights))
@@ -202,7 +223,9 @@ def main():
     risk_label, risk_color, risk_bg = shortage_risk(total_demand, current_stock)
 
     # ── Demand Tier ───────────────────────────────────────────────
-    if not tier_df.empty and sel_sub in tier_df["Sub-Category"].values:
+    if sel_sub == "All Sub-Categories":
+        tier = "Catalog Aggregate"
+    elif not tier_df.empty and sel_sub in tier_df["Sub-Category"].values:
         tier = tier_df[tier_df["Sub-Category"] == sel_sub]["Demand_Tier"].values[0]
     else:
         tier = "Medium Demand"
@@ -216,7 +239,7 @@ def main():
 
     # ── KPI Cards ─────────────────────────────────────────────────
     display_name = sel_product if sel_product not in ("All Items", None) else sel_sub
-    c1, c2, c3, c4, c5 = st.columns(5)
+    c1, c2, c3, c4, c5 = st.columns([1.35, 1, 1, 1, 1])
     c1.metric("📦 Item Selected",       display_name[:28])
     c2.metric("🏭 Current On-Hand",     f"{current_stock:,} units")
     c3.metric("📊 Expected Demand",     f"{total_demand:,} units")
@@ -328,7 +351,7 @@ def main():
         st.caption("Review individual product volumes or download the catalog breakdown:")
     
     top_prods = (
-        df[df["Sub-Category"] == sel_sub]
+        scope_df
         .groupby("Product Name")
         .agg(
             Units=("Quantity", "sum"),
@@ -340,7 +363,8 @@ def main():
         .head(15)
     )
     with c_p_exp:
-        render_export_buttons(top_prods, filename_prefix=f"demand_top_products_{sel_sub}")
+        safe_sub = sel_sub.lower().replace(" ", "_").replace("-", "_")
+        render_export_buttons(top_prods, filename_prefix=f"demand_top_products_{safe_sub}")
 
     top_prods["Margin %"] = (top_prods["Profit"] / top_prods["Sales"] * 100).round(1)
     display_top = top_prods.copy()

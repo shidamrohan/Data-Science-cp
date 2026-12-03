@@ -43,6 +43,10 @@ def apply_fintech_theme():
         border: 1px solid #e2e8f0 !important;
         border-radius: 14px !important;
         padding: 16px 18px !important;
+        box-sizing: border-box !important;
+        width: 100% !important;
+        min-height: 108px !important;
+        overflow: hidden !important;
         box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.05), 0 1px 2px -1px rgba(15, 23, 42, 0.05) !important;
         transition: all 0.2s ease-in-out !important;
       }
@@ -57,30 +61,37 @@ def apply_fintech_theme():
       div[data-testid="stMetricLabel"] p, 
       [data-testid="metric-container"] label {
         color: #64748b !important;
-        font-size: 0.80rem !important;
+        font-size: 0.78rem !important;
         font-weight: 700 !important;
         letter-spacing: 0.03em !important;
         text-transform: uppercase !important;
+        white-space: normal !important;
+        line-height: 1.3 !important;
       }
 
-      /* Full Metric Values without Truncation or Ellipsis */
+      /* Full Metric Values: wrap cleanly inside card without ellipsis or card overlap */
       div[data-testid="stMetricValue"],
       div[data-testid="stMetricValue"] > div,
       div[data-testid="stMetricValue"] *,
       [data-testid="metric-container"] [data-testid="metric-value"] {
         color: #0f172a !important;
-        font-size: 1.25rem !important;
+        font-size: clamp(0.95rem, 1.2vw, 1.22rem) !important;
         font-weight: 800 !important;
-        white-space: nowrap !important;
+        white-space: normal !important;
         overflow: visible !important;
+        overflow-wrap: break-word !important;
+        word-break: break-word !important;
         text-overflow: unset !important;
+        line-height: 1.25 !important;
         letter-spacing: -0.02em !important;
       }
 
       div[data-testid="stMetricDelta"], 
       [data-testid="metric-container"] [data-testid="metric-delta"] {
-        font-size: 0.82rem !important;
+        font-size: 0.80rem !important;
         font-weight: 600 !important;
+        white-space: normal !important;
+        line-height: 1.25 !important;
       }
 
       /* Executive Hero Banner */
@@ -347,4 +358,50 @@ def render_export_buttons(df: pd.DataFrame, filename_prefix: str = "retail_data"
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key=f"dl_excel_{filename_prefix}",
         )
+
+
+def multiselect_with_all(
+    label: str,
+    options: list,
+    key: str,
+    all_label: str = "All",
+) -> list:
+    """Render a Streamlit multiselect with a dedicated 'All' option.
+
+    Defaults to `[all_label]` so all options are active without cluttering
+    the sidebar with many tags. Selecting a specific item while 'All' is
+    active drops 'All'; selecting 'All' collapses back to `[all_label]`.
+    """
+    opts = list(options)
+    all_options = [all_label] + opts
+    prev_key = f"{key}__prev"
+
+    if key not in st.session_state:
+        st.session_state[key] = [all_label]
+    if prev_key not in st.session_state:
+        st.session_state[prev_key] = list(st.session_state[key])
+
+    # Prune stale selections if dynamic options (e.g. Sub-Category) narrowed
+    had_items = len(st.session_state[key]) > 0
+    valid = [x for x in st.session_state[key] if x in all_options]
+    if had_items and not valid:
+        valid = [all_label]
+    if valid != st.session_state[key]:
+        st.session_state[key] = valid
+        st.session_state[prev_key] = list(valid)
+
+    def _on_change():
+        curr = list(st.session_state.get(key, []))
+        prev = list(st.session_state.get(prev_key, []))
+        if all_label in curr and all_label not in prev:
+            st.session_state[key] = [all_label]
+        elif all_label in curr and len(curr) > 1:
+            st.session_state[key] = [x for x in curr if x != all_label]
+        st.session_state[prev_key] = list(st.session_state[key])
+
+    selected = st.multiselect(label, all_options, key=key, on_change=_on_change)
+    if all_label in selected:
+        return opts
+    return list(selected)
+
 

@@ -22,7 +22,10 @@ from plotly.subplots import make_subplots
 
 from preprocessing import load_clean
 from formatters import inr, inr_full, inr_compact
-from ui_theme import apply_fintech_theme, update_plotly_theme, render_export_buttons, FINTECH_PALETTE
+from ui_theme import (
+    apply_fintech_theme, update_plotly_theme, render_export_buttons,
+    multiselect_with_all, FINTECH_PALETTE,
+)
 
 # ── Page config ───────────────────────────────────────────────────
 st.set_page_config(
@@ -49,13 +52,18 @@ def main():
     with st.sidebar:
         st.markdown("<p style='font-weight:700; font-size:0.85rem; color:#0f172a; margin-bottom:4px; letter-spacing:0.04em;'>FILTER CRITERIA</p>", unsafe_allow_html=True)
         years = sorted(df["Year"].dropna().unique())
-        sel_years = st.multiselect("📅 Order Year", years, default=years)
+        sel_years = multiselect_with_all("📅 Order Year", years, key="app_years", all_label="All Years")
 
         regions = sorted(df["Region"].dropna().unique())
-        sel_regions = st.multiselect("🗺️ Geographic Region", regions, default=regions)
+        sel_regions = multiselect_with_all("🗺️ Geographic Region", regions, key="app_regions", all_label="All Regions")
 
         cats = sorted(df["Category"].dropna().unique())
-        sel_cats = st.multiselect("📦 Product Category", cats, default=cats)
+        sel_cats = multiselect_with_all("📦 Product Category", cats, key="app_cats", all_label="All Categories")
+
+        avail_subcats = sorted(
+            (df[df["Category"].isin(sel_cats)] if sel_cats else df)["Sub-Category"].dropna().unique()
+        )
+        sel_subcats = multiselect_with_all("🏷️ Sub-Category", avail_subcats, key="app_subcats", all_label="All Sub-Categories")
 
         st.divider()
         st.caption("Active Module: **Executive Overview**")
@@ -65,7 +73,8 @@ def main():
     mask = (
         df["Year"].isin(sel_years) &
         df["Region"].isin(sel_regions) &
-        df["Category"].isin(sel_cats)
+        df["Category"].isin(sel_cats) &
+        df["Sub-Category"].isin(sel_subcats)
     )
     fdf = df[mask].copy()
 

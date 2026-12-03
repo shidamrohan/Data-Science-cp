@@ -23,7 +23,10 @@ from pathlib import Path as _Path
 
 from preprocessing import load_clean
 from formatters import inr, inr_full, inr_compact
-from ui_theme import apply_fintech_theme, update_plotly_theme, render_export_buttons, FINTECH_PALETTE
+from ui_theme import (
+    apply_fintech_theme, update_plotly_theme, render_export_buttons,
+    multiselect_with_all, FINTECH_PALETTE,
+)
 
 st.set_page_config(page_title="Customer Segmentation", page_icon="👥", layout="wide")
 apply_fintech_theme()
@@ -76,7 +79,7 @@ def main():
     with st.sidebar:
         st.markdown("<p style='font-weight:700; font-size:0.85rem; color:#0f172a; margin-bottom:4px;'>SEGMENT SELECTION</p>", unsafe_allow_html=True)
         personas = sorted(rfm["Segment_Label"].unique())
-        sel_personas = st.multiselect("👥 Cohorts", personas, default=personas)
+        sel_personas = multiselect_with_all("👥 Cohorts", personas, key="cs_personas", all_label="All Cohorts")
         min_spend = st.slider("💰 Minimum Spend (₹)", 0, int(rfm["Monetary"].max()), 0, step=5000)
 
     frf = rfm[(rfm["Segment_Label"].isin(sel_personas)) & (rfm["Monetary"] >= min_spend)]

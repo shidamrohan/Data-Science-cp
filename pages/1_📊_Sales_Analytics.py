@@ -24,7 +24,10 @@ from plotly.subplots import make_subplots
 
 from preprocessing import load_clean
 from formatters import inr, inr_full, inr_compact
-from ui_theme import apply_fintech_theme, update_plotly_theme, render_export_buttons, FINTECH_PALETTE
+from ui_theme import (
+    apply_fintech_theme, update_plotly_theme, render_export_buttons,
+    multiselect_with_all, FINTECH_PALETTE,
+)
 
 st.set_page_config(page_title="Sales Analytics", page_icon="📊", layout="wide")
 apply_fintech_theme()
@@ -50,10 +53,14 @@ def main():
         max_d = df["Order Date"].max().date()
         date_range = st.date_input("📅 Date Range", value=(min_d, max_d), min_value=min_d, max_value=max_d)
 
-        regions = st.multiselect("🗺️ Region", sorted(df["Region"].unique()), default=sorted(df["Region"].unique()))
-        cats = st.multiselect("📦 Category", sorted(df["Category"].unique()), default=sorted(df["Category"].unique()))
-        segments = st.multiselect("👥 Customer Segment", sorted(df["Segment"].unique()), default=sorted(df["Segment"].unique()))
-        ship_modes = st.multiselect("🚚 Shipping Mode", sorted(df["Ship Mode"].unique()), default=sorted(df["Ship Mode"].unique()))
+        regions = multiselect_with_all("🗺️ Region", sorted(df["Region"].unique()), key="sa_regions", all_label="All Regions")
+        cats = multiselect_with_all("📦 Category", sorted(df["Category"].unique()), key="sa_cats", all_label="All Categories")
+        avail_subcats = sorted(
+            (df[df["Category"].isin(cats)] if cats else df)["Sub-Category"].dropna().unique()
+        )
+        sub_cats = multiselect_with_all("🏷️ Sub-Category", avail_subcats, key="sa_subcats", all_label="All Sub-Categories")
+        segments = multiselect_with_all("👥 Customer Segment", sorted(df["Segment"].unique()), key="sa_segments", all_label="All Segments")
+        ship_modes = multiselect_with_all("🚚 Shipping Mode", sorted(df["Ship Mode"].unique()), key="sa_ship_modes", all_label="All Ship Modes")
 
     # ── Apply Filters ─────────────────────────────────────────────
     if len(date_range) == 2:
@@ -66,6 +73,7 @@ def main():
         (df["Order Date"] <= end) &
         (df["Region"].isin(regions)) &
         (df["Category"].isin(cats)) &
+        (df["Sub-Category"].isin(sub_cats)) &
         (df["Segment"].isin(segments)) &
         (df["Ship Mode"].isin(ship_modes))
     ].copy()
